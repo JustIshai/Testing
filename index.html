@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Echoes of the Island - Prototype</title>
+<style>
+  body { margin: 0; background: #222; color: #fff; font-family: Arial, sans-serif; }
+  #game-container { width: 100vw; height: 100vh; overflow: hidden; }
+  .dialogue-box {
+    position: absolute;
+    bottom: 10%;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0,0,0,0.7);
+    padding: 10px 15px;
+    border-radius: 10px;
+    max-width: 80vw;
+    font-size: 18px;
+    user-select: none;
+  }
+  .inventory {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: rgba(0,0,0,0.6);
+    padding: 5px 10px;
+    border-radius: 8px;
+    display: flex;
+    gap: 8px;
+    max-width: 90vw;
+    overflow-x: auto;
+  }
+  .inventory-item {
+    width: 40px;
+    height: 40px;
+    background: #555;
+    border-radius: 5px;
+    text-align: center;
+    line-height: 40px;
+    font-weight: bold;
+    cursor: default;
+  }
+  /* Mobile touch buttons */
+  .touch-controls {
+    position: absolute;
+    bottom: 5%;
+    left: 5%;
+    width: 150px;
+    height: 150px;
+  }
+  .touch-button {
+    position: absolute;
+    width: 50px;
+    height: 50px;
+    background: rgba(255,255,255,0.3);
+    border-radius: 50%;
+    user-select: none;
+  }
+  .touch-button.up { top: 0; left: 50px; }
+  .touch-button.down { bottom: 0; left: 50px; }
+  .touch-button.left { top: 50px; left: 0; }
+  .touch-button.right { top: 50px; right: 0; }
+  .touch-button.action {
+    right: 20px;
+    bottom: 20px;
+    width: 60px;
+    height: 60px;
+    background: rgba(255,255,255,0.5);
+    font-size: 22px;
+    font-weight: bold;
+    line-height: 60px;
+    text-align: center;
+  }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+</head>
+<body>
+<div id="game-container"></div>
+
+<!-- Dialogue UI -->
+<div id="dialogue" class="dialogue-box" style="display:none;"></div>
+
+<!-- Inventory UI -->
+<div id="inventory" class="inventory"></div>
+
+<!-- Mobile Controls -->
+<div class="touch-controls" style="display:none;" id="touchControls">
+  <div class="touch-button up" data-dir="up">▲</div>
+  <div class="touch-button down" data-dir="down">▼</div>
+  <div class="touch-button left" data-dir="left">◀</div>
+  <div class="touch-button right" data-dir="right">▶</div>
+  <div class="touch-button action" id="touchAction">E</div>
+</div>
+
+<script>
+class MainScene extends Phaser.Scene {
+  constructor() {
+    super("MainScene");
+  }
+
+  preload() {
+    this.load.image('player', 'https://i.imgur.com/6z9QzqM.png'); // simple player sprite
+    this.load.image('key', 'https://i.imgur.com/ZH2q5zO.png');    // key icon for inventory
+    this.load.image('door', 'https://i.imgur.com/3AxqZ9U.png');   // door object
+    this.load.image('bg', 'https://i.imgur.com/cg4kRTh.jpg');    // background image
+  }
+
+  create() {
+    // Add background
+    this.add.image(400, 300, 'bg').setScale(1.2);
+
+    // Player setup
+    this.player = this.physics.add.sprite(400, 300, 'player');
+    this.player.setCollideWorldBounds(true);
+    this.player.speed = 150;
+
+    // Door object
+    this.door = this.physics.add.staticImage(700, 300, 'door');
+
+    // Key object to pick up
+    this.key = this.physics.add.staticImage(200, 300, 'key');
+    this.keyPickedUp = false;
+
+    // Enable keyboard input
+    this.cursors = this.input.keyboard.createCursorKeys();
+    this.keysWASD = this.input.keyboard.addKeys('W,A,S,D,E');
+
+    // Interaction zone radius
+    this.interactRadius = 50;
+
+    // Inventory
+    this.inventory = [];
+
+    // Dialogue system
+    this.dialogueBox = document.getElementById('dialogue');
+    this.showDialogue("You wake up on a mysterious island. Find the key and unlock the door. Press E to interact.");
+
+    // Setup overlap for picking up key
+    this.physics.add.overlap(this.player, this.key, () => {
+      this.keyNearby = true;
+    });
+
+    // Door proximity
+    this.doorNearby = false;
+
+    // Touch controls (mobile)
+    this.setupMobileControls();
+
+    // Interaction flag
+    this.canInteract = false;
+  }
+
+  update(time, delta) {
+    this.handleMovement();
+
+    // Check proximity to key
+    this.keyNearby = Phaser.Math.Distance.Between(
+      this.player.x, this.player.y,
+      this.key.x, this.key.y
+    ) < this.interactRadius;
+
+    // Check proximity to door
+    this.doorNearby = Phaser.Math.Distance.Between(
+      this.player.x, this.player.y,
+      this.door.x, this.door.y
+    ) < this.interactRadius;
+
+    // Interaction key or touch action
+    if (Phaser.Input.Keyboard.JustDown(this.keysWASD.E) || this.touchActionPressed) {
+      if (this.keyNearby && !this.keyPickedUp) {
+        this.pickUpKey();
+      } else if (this.doorNearby) {
+        this.tryOpenDoor();
+      }
+      this.touchActionPressed = false;
+    }
+  }
+
+  handleMovement() {
+    const speed = this.player.speed;
+    let vx = 0;
+    let vy = 0;
+
+    if (this.cursors.left.isDown || this.keysWASD.A.isDown || this.touchLeft) vx = -speed;
+    else if (this.cursors.right.isDown || this.keysWASD.D.isDown || this.touchRight) vx = speed;
+
+    if (this.cursors.up.isDown || this.keysWASD.W.isDown || this.touchUp) vy = -speed;
+    else if (this.cursors.down.isDown || this.keysWASD.S.isDown || this.touchDown) vy = speed;
+
+    this.player.setVelocity(vx, vy);
+
+    if (vx !== 0 || vy !== 0) {
+      this.player.angle = Phaser.Math.RadToDeg(Math.atan2(vy, vx));
+    }
+  }
+
+  pickUpKey() {
+    this.keyPickedUp = true;
+    this.key.destroy();
+    this.inventory.push('Key');
+    this.updateInventoryUI();
+    this.showDialogue("You picked up a key! Now find the door and unlock it.");
+  }
+
+  tryOpenDoor() {
+    if (this.inventory.includes('Key')) {
+      this.showDialogue("You unlocked the door and escaped the island. Congratulations!");
+      this.door.setTint(0x00ff00);
+      this.player.setVelocity(0, 0);
+      this.scene.pause();
+    } else {
+      this.showDialogue("The door is locked. You need a key.");
+    }
+  }
+
+  showDialogue(text) {
+    this.dialogueBox.style.display = 'block';
+    this.dialogueBox.textContent = text;
+
+    if (this.dialogueTimeout) clearTimeout(this.dialogueTimeout);
+    this.dialogueTimeout = setTimeout(() => {
+      this.dialogueBox.style.display = 'none';
+    }, 6000);
+  }
+
+  updateInventoryUI() {
+    const inv = document.getElementById('inventory');
+    inv.innerHTML = '';
+    this.inventory.forEach(item => {
+      const div = document.createElement('div');
+      div.className = 'inventory-item';
+      div.textContent = item[0];
+      inv.appendChild(div);
+    });
+  }
+
+  setupMobileControls() {
+    // Show mobile controls if touch device
+    if ('ontouchstart' in window || navigator.maxTouchPoints) {
+      const touchControls = document.getElementById('touchControls');
+      touchControls.style.display = 'block';
+
+      this.touchUp = false;
+      this.touchDown = false;
+      this.touchLeft = false;
+      this.touchRight = false;
+      this.touchActionPressed = false;
+
+      const buttons = touchControls.querySelectorAll('.touch-button');
+      buttons.forEach(btn => {
+        btn.addEventListener('touchstart', e => {
+          e.preventDefault();
+          const dir = btn.dataset.dir;
+          if (dir) {
+            this['touch' + dir.charAt(0).toUpperCase() + dir.slice(1)] = true;
+          }
+          if (btn.id === 'touchAction') {
+            this.touchActionPressed = true;
+          }
+        });
+        btn.addEventListener('touchend', e => {
+          e.preventDefault();
+          const dir = btn.dataset.dir;
+          if (dir) {
+            this['touch' + dir.charAt(0).toUpperCase() + dir.slice(1)] = false;
+          }
+          if (btn.id === 'touchAction') {
+            this.touchActionPressed = false;
+          }
+        });
+      });
+    }
+  }
+}
+
+// Phaser game config
+const config = {
+  type: Phaser.AUTO,
+  parent: 'game-container',
+  width: 800,
+  height: 600,
+  physics: { default: 'arcade' },
+  scene: MainScene,
+  backgroundColor: '#222',
+};
+
+const game = new Phaser.Game(config);
+</script>
+</body>
+  </html>
